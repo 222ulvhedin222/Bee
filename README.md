@@ -4,7 +4,7 @@ Licznik pszczół (Biting Swarm) – addon Nexus do Guild Wars 2.
 
 ## Co robi
 - **Okno z listą** wszystkich graczy w squadzie, którzy mają pszczoły, posortowane od największej liczby stacków. Przy 0 gracz znika z listy.
-- **Krąg pod nogami i liczba nad głową** przy *Twojej* postaci, z linią od stóp do liczby. Inni gracze dostają tylko wpis na liście, bo MumbleLink podaje wyłącznie Twoją pozycję.
+- **Krąg pod nogami i liczba nad głową** przy *Twojej* postaci, z linią od stóp do liczby. Stacki innych graczy pokazują się w tabelce pod Twoją postacią (kręgów pod innymi nie ma – gra podaje tylko Twoją pozycję).
 - **Kolory:** 1–7 zielony, 8–10 pomarańczowy, 11+ czerwony (progi da się zmienić w opcjach).
 - **Ostatnie zmiany**: log „gracz 3 -> 4” z godziną.
 - **Test progów**: przelicza krąg 0→14 co 0,8 s albo daje podgląd ręczny suwakiem.
