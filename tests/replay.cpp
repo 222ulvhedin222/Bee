@@ -26,6 +26,8 @@ struct Agent {
 struct Result {
 	int events = 0, checks = 0, mismatches = 0, maxStacks = 0;
 	int removeAllChecks = 0, removeAllMismatches = 0;
+	int posPlayers = 0, playersWithBees = 0, beesWithoutPos = 0;
+	double avgPosInterval = 0;
 };
 
 Result Replay(const std::string& path, uint32_t buff) {
@@ -68,7 +70,10 @@ Result Replay(const std::string& path, uint32_t buff) {
 		g_matchedIds.clear();
 		g_maxPerBuff.clear();
 		g_log.clear();
+		g_posEvents = 0;
 	}
+	std::unordered_map<uint64_t, std::vector<uint64_t>> posTimes;   // gracz -> czasy pozycji
+	std::set<uint64_t> hadBees;
 
 	std::unordered_map<uint64_t, std::set<uint32_t>> ref;   // referencja: gracz -> ID stackow
 	std::unordered_map<uint64_t, std::pair<uint64_t, int>> lastBurst;  // gracz -> (czas, ile zdjec w tej chwili)
@@ -88,6 +93,8 @@ Result Replay(const std::string& path, uint32_t buff) {
 		                sk == skills.end() ? nullptr : const_cast<char*>(sk->second.c_str()), (uint64_t)r.events, 1 };
 
 		uint64_t touched = 0;
+		if (ev.is_statechange == CBTS_POSITION) posTimes[ev.src_agent].push_back(ev.time);
+		if (ev.skillid == buff && ev.is_statechange == CBTS_BUFFAPPLY) hadBees.insert(ev.dst_agent);
 		if (ev.skillid == buff) {
 			uint32_t sid = (uint32_t)ev.pad61 | ((uint32_t)ev.pad62 << 8) | ((uint32_t)ev.pad63 << 16) | ((uint32_t)ev.pad64 << 24);
 			switch (ev.is_statechange) {
@@ -135,6 +142,23 @@ Result Replay(const std::string& path, uint32_t buff) {
 			}
 		}
 	}
+	// Pozycje: kazdy gracz z pszczolami musi miec pozycje, i to w miare czesto.
+	{
+		std::lock_guard<std::mutex> lock(g_mtx);
+		double sum = 0; int cnt = 0;
+		for (auto& kv : g_players) {
+			if (!kv.second.hasPos) continue;
+			++r.posPlayers;
+			auto& t = posTimes[kv.first];
+			if (t.size() > 1) { sum += (double)(t.back() - t.front()) / (t.size() - 1); ++cnt; }
+		}
+		r.avgPosInterval = cnt ? sum / cnt / 1000.0 : 0;
+		for (uint64_t a : hadBees) {
+			++r.playersWithBees;
+			auto it = g_players.find((uintptr_t)a);
+			if (it == g_players.end() || !it->second.hasPos) ++r.beesWithoutPos;
+		}
+	}
 	return r;
 }
 
@@ -157,7 +181,9 @@ int main(int argc, char** argv) {
 			std::printf("%s: zdarzen %d, sprawdzen %d, bledow %d, max stackow %d, 'zdjecie wszystkich' zgodne %d/%d\n",
 			            argv[i], r.events, r.checks, r.mismatches, r.maxStacks,
 			            r.removeAllChecks - r.removeAllMismatches, r.removeAllChecks);
-			if (r.mismatches || r.checks == 0) ++failed;
+			std::printf("   pozycje: %d graczy, srednio co %.2fs; gracze z pszczolami bez pozycji: %d/%d\n",
+			            r.posPlayers, r.avgPosInterval, r.beesWithoutPos, r.playersWithBees);
+			if (r.mismatches || r.checks == 0 || r.beesWithoutPos) ++failed;
 		}
 	}
 	std::printf(failed ? "WYNIK: BLEDY\n" : "WYNIK: OK\n");

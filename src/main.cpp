@@ -47,8 +47,8 @@ std::string SettingsPath() {
 void SaveSettings() {
 	FILE* f = std::fopen(SettingsPath().c_str(), "w");
 	if (!f) return;
-	std::fprintf(f, "showWindow=%d\nshowWorld=%d\nshowLabel=%d\nshowLine=%d\nshowOthers=%d\nhideInMenus=%d\nflipX=%d\n",
-		g_cfg.showWindow, g_cfg.showWorld, g_cfg.showLabel, g_cfg.showLine, g_cfg.showOthers, g_cfg.hideInMenus, g_cfg.flipX);
+	std::fprintf(f, "showWindow=%d\nshowWorld=%d\nshowLabel=%d\nshowLine=%d\nshowOthers=%d\ndrawOthers=%d\nothersMaxDist=%.1f\nhideInMenus=%d\nflipX=%d\n",
+		g_cfg.showWindow, g_cfg.showWorld, g_cfg.showLabel, g_cfg.showLine, g_cfg.showOthers, g_cfg.drawOthers, g_cfg.othersMaxDist, g_cfg.hideInMenus, g_cfg.flipX);
 	std::fprintf(f, "buffName=%s\nbuffId=%d\ngreenMax=%d\norangeMax=%d\n",
 		g_cfg.buffName, g_cfg.buffId, g_cfg.greenMax, g_cfg.orangeMax);
 	std::fprintf(f, "radius=%.3f\nfootOffset=%.3f\nlabelHeight=%.3f\nlabelSize=%.1f\nlogSize=%d\n",
@@ -71,7 +71,7 @@ void LoadSettings() {
 		auto i = [&](const char* key, int& out) { if (!std::strcmp(k, key)) out = std::atoi(v); };
 		auto fl = [&](const char* key, float& out) { if (!std::strcmp(k, key)) out = (float)std::atof(v); };
 		b("showWindow", g_cfg.showWindow); b("showWorld", g_cfg.showWorld); b("showLabel", g_cfg.showLabel);
-		b("showLine", g_cfg.showLine); b("showOthers", g_cfg.showOthers); b("hideInMenus", g_cfg.hideInMenus); b("flipX", g_cfg.flipX);
+		b("showLine", g_cfg.showLine); b("showOthers", g_cfg.showOthers); b("drawOthers", g_cfg.drawOthers); fl("othersMaxDist", g_cfg.othersMaxDist); b("hideInMenus", g_cfg.hideInMenus); b("flipX", g_cfg.flipX);
 		i("buffId", g_cfg.buffId); i("greenMax", g_cfg.greenMax); i("orangeMax", g_cfg.orangeMax); i("logSize", g_cfg.logSize);
 		fl("radius", g_cfg.radius); fl("footOffset", g_cfg.footOffset); fl("labelHeight", g_cfg.labelHeight); fl("labelSize", g_cfg.labelSize);
 		if (!std::strcmp(k, "buffName")) { std::strncpy(g_cfg.buffName, v, sizeof(g_cfg.buffName) - 1); g_cfg.buffName[sizeof(g_cfg.buffName) - 1] = 0; }
@@ -186,18 +186,62 @@ void DrawOthers(ImDrawList* dl, ImVec2 anchor, const std::vector<OtherRow>& othe
 	}
 }
 
-void DrawWorld(int n, const std::vector<OtherRow>& others) {
-	if ((n <= 0 && others.empty()) || !g_mumble) return;
-	Camera cam;
-	if (!MakeCamera(cam)) return;
+// ---------------------------------------------------------------------------------------------
+// Pozycje innych graczy: ArcDPS (cale, osie gry) -> MumbleLink (metry, os Y w gore).
+// Uklad osi wykrywany automatycznie: z 16 mozliwosci wybierana ta, przy ktorej Twoja pozycja
+// z ArcDPS pokrywa sie z pozycja z MumbleLink.
+// ---------------------------------------------------------------------------------------------
+constexpr float INCH_PER_M = 39.3701f;
+constexpr int   MAP_COUNT  = 16;
 
-	ImDrawList* dl = ImGui::GetBackgroundDrawList();
-	V3 feet = { g_mumble->fAvatarPosition[0], g_mumble->fAvatarPosition[1] + g_cfg.footOffset, g_mumble->fAvatarPosition[2] };
+V3 ArcToMumble(const float* p, int m) {
+	int   ax = (m & 1) ? 1 : 0;           // os gry -> mumble X
+	int   az = (m & 1) ? 0 : 1;           // os gry -> mumble Z
+	float sx = (m & 2) ? -1.0f : 1.0f;
+	float sz = (m & 4) ? -1.0f : 1.0f;
+	float sy = (m & 8) ? 1.0f : -1.0f;    // w grze Z rosnie w dol
+	return { sx * p[ax] / INCH_PER_M, sy * p[2] / INCH_PER_M, sz * p[az] / INCH_PER_M };
+}
 
-	ImVec2 feetScreen;
-	if (Project(cam, feet, feetScreen)) DrawOthers(dl, feetScreen, others);
-	if (n <= 0) return;
+struct Calibration {
+	float  err[MAP_COUNT] = {};
+	bool   init     = false;
+	int    best     = 0;
+	V3     offset   = { 0, 0, 0 };
+	float  mismatch = -1;   // metry; -1 = brak danych
+	double lastSelfPos = 0;
+} g_calib;
 
+float Len(V3 a) { return std::sqrt(Dot(a, a)); }
+
+// Wymaga g_mtx.
+void UpdateCalibration(const Player& self) {
+	if (!self.hasPos || self.posTime == g_calib.lastSelfPos || !g_mumble) return;
+	g_calib.lastSelfPos = self.posTime;
+	V3 mum = { g_mumble->fAvatarPosition[0], g_mumble->fAvatarPosition[1], g_mumble->fAvatarPosition[2] };
+	for (int m = 0; m < MAP_COUNT; ++m) {
+		float e = Len(mum - ArcToMumble(self.pos, m));
+		g_calib.err[m] = g_calib.init ? g_calib.err[m] * 0.8f + e * 0.2f : e;
+	}
+	g_calib.init = true;
+	int best = 0;
+	for (int m = 1; m < MAP_COUNT; ++m) if (g_calib.err[m] < g_calib.err[best]) best = m;
+	g_calib.best = best;
+	V3 off = mum - ArcToMumble(self.pos, best);
+	g_calib.offset = { g_calib.offset.x * 0.8f + off.x * 0.2f, g_calib.offset.y * 0.8f + off.y * 0.2f, g_calib.offset.z * 0.8f + off.z * 0.2f };
+	g_calib.mismatch = Len(g_calib.offset);
+}
+
+V3 OtherFeet(const Player& p) {
+	V3 f = ArcToMumble(p.pos, g_calib.best);
+	if (g_calib.mismatch >= 0 && g_calib.mismatch < 5.0f) f = { f.x + g_calib.offset.x, f.y + g_calib.offset.y, f.z + g_calib.offset.z };
+	return f;
+}
+
+struct WorldMark { uintptr_t id; V3 feet; int n; };
+std::unordered_map<uintptr_t, V3> g_smooth;   // wygladzanie ruchu (pozycje z ArcDPS przychodza co ~0,3 s)
+
+void DrawMarker(const Camera& cam, ImDrawList* dl, V3 feet, int n) {
 	constexpr int SEG = 48;
 	ImVec2 pts[SEG];
 	bool ok = true;
@@ -229,6 +273,28 @@ void DrawWorld(int n, const std::vector<OtherRow>& others) {
 	dl->AddRectFilled(ImVec2(tp.x - pad.x, tp.y - pad.y), ImVec2(tp.x + ts.x + pad.x, tp.y + ts.y + pad.y), IM_COL32(20, 25, 35, 170), 4.0f);
 	dl->AddText(font, size, ImVec2(tp.x + 2, tp.y + 2), IM_COL32(0, 0, 0, 200), txt);
 	dl->AddText(font, size, tp, StackColor(n), txt);
+}
+
+void DrawWorld(int n, const std::vector<OtherRow>& others, const std::vector<WorldMark>& marks) {
+	if ((n <= 0 && others.empty() && marks.empty()) || !g_mumble) return;
+	Camera cam;
+	if (!MakeCamera(cam)) return;
+
+	ImDrawList* dl = ImGui::GetBackgroundDrawList();
+	V3 feet = { g_mumble->fAvatarPosition[0], g_mumble->fAvatarPosition[1] + g_cfg.footOffset, g_mumble->fAvatarPosition[2] };
+
+	// Inni gracze: od najdalszego, zeby blizsze kregi byly na wierzchu.
+	std::vector<WorldMark> sorted = marks;
+	std::sort(sorted.begin(), sorted.end(), [&](const WorldMark& a, const WorldMark& b) {
+		return Len(a.feet - cam.pos) > Len(b.feet - cam.pos);
+	});
+	for (const WorldMark& m : sorted) {
+		DrawMarker(cam, dl, { m.feet.x, m.feet.y + g_cfg.footOffset, m.feet.z }, m.n);
+	}
+
+	ImVec2 feetScreen;
+	if (Project(cam, feet, feetScreen)) DrawOthers(dl, feetScreen, others);
+	if (n > 0) DrawMarker(cam, dl, feet, n);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -306,6 +372,29 @@ void DrawWindow() {
 		else                        ImGui::TextDisabled("%s", q);
 	}
 
+	// Diagnostyka: czy ArcDPS podaje pozycje graczy na zywo.
+	{
+		int fresh = 0;
+		double last;
+		uint64_t total;
+		{
+			std::lock_guard<std::mutex> lock(g_mtx);
+			for (auto& kv : g_players) if (kv.second.hasPos && now - kv.second.posTime < 60.0) ++fresh;
+			last  = g_lastPosTime;
+			total = g_posEvents;
+		}
+		if (total == 0) {
+			ImGui::TextDisabled("Pozycje z ArcDPS: brak (kregi tylko pod Toba)");
+		} else {
+			ImGui::TextDisabled("Pozycje z ArcDPS: %d graczy, ostatnia %.1fs temu", fresh, now - last);
+			if (g_calib.mismatch >= 0) {
+				ImGui::SameLine();
+				if (g_calib.mismatch < 5.0f) ImGui::TextDisabled("| kalibracja %.1fm", g_calib.mismatch);
+				else                         ImGui::TextColored(ImVec4(1, 0.6f, 0.2f, 1), "| kalibracja %.0fm - zle!", g_calib.mismatch);
+			}
+		}
+	}
+
 	if (rows.empty()) {
 	} else if (ImGui::BeginTable("players", 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp)) {
 		ImGui::TableSetupColumn("Gracz", ImGuiTableColumnFlags_WidthStretch);
@@ -353,29 +442,56 @@ void OnRender() {
 	if (mapId != g_lastMapId) {
 		g_lastMapId = mapId;
 		std::lock_guard<std::mutex> lock(g_mtx);
-		for (auto& kv : g_players) kv.second.stacks.clear();
+		for (auto& kv : g_players) { kv.second.stacks.clear(); kv.second.hasPos = false; }
+		g_smooth.clear();
+		g_calib = Calibration{};
 	}
 
 	bool inGame = g_nexus->IsGameplay && !(g_mumble->gw2.uiState & UI_MAP_OPEN);
 
 	if (g_cfg.showWorld && (inGame || !g_cfg.hideInMenus)) {
 		int n;
-		std::vector<OtherRow> others;
+		std::vector<OtherRow>  others;
+		std::vector<WorldMark> marks;
+		double now = Now();
+		V3 avatar = { g_mumble->fAvatarPosition[0], g_mumble->fAvatarPosition[1], g_mumble->fAvatarPosition[2] };
 		{
 			std::lock_guard<std::mutex> lock(g_mtx);
-			double now = Now();
 			for (auto& kv : g_players) {
 				Recount(kv.second, now);
-				if (g_cfg.showOthers && !kv.second.self && kv.second.shown > 0)
-					others.push_back({ kv.second.name, kv.second.shown });
+				if (kv.second.self) UpdateCalibration(kv.second);
+			}
+			for (auto& kv : g_players) {
+				const Player& p = kv.second;
+				if (p.self || p.shown <= 0) continue;
+				// Krag nad graczem, gdy znamy jego pozycje z ArcDPS (stojacy gracze nie wysylaja jej nawet przez ~20 s).
+				bool fresh = g_cfg.drawOthers && p.hasPos && now - p.posTime < 60.0 && g_calib.init;
+				if (fresh) {
+					V3 target = OtherFeet(p);
+					if (Len(target - avatar) <= g_cfg.othersMaxDist) {
+						auto it = g_smooth.find(kv.first);
+						if (it == g_smooth.end() || Len(it->second - target) > 10.0f) it = g_smooth.insert_or_assign(kv.first, target).first;
+						V3& sm = it->second;
+						sm = { sm.x + (target.x - sm.x) * 0.25f, sm.y + (target.y - sm.y) * 0.25f, sm.z + (target.z - sm.z) * 0.25f };
+						marks.push_back({ kv.first, sm, p.shown });
+						continue;
+					}
+				}
+				if (g_cfg.showOthers) others.push_back({ p.name, p.shown });
 			}
 			n = SelfStacks();
 		}
-		if (g_cfg.showOthers && (g_testRunning || g_testManual >= 0) && n > 0) {
-			others = { { "Gracz testowy A", n + 3 }, { "Gracz testowy B", std::max(1, n - 4) } };
+		if ((g_testRunning || g_testManual >= 0) && n > 0) {
+			// Podglad: dwaj gracze testowi obok Ciebie.
+			if (g_cfg.drawOthers) {
+				marks = { { 1, { avatar.x + 3.0f, avatar.y, avatar.z }, n + 3 }, { 2, { avatar.x - 3.0f, avatar.y, avatar.z + 2.0f }, std::max(1, n - 4) } };
+				others.clear();
+			} else if (g_cfg.showOthers) {
+				others = { { "Gracz testowy A", n + 3 }, { "Gracz testowy B", std::max(1, n - 4) } };
+			}
 		}
 		std::sort(others.begin(), others.end(), [](const OtherRow& a, const OtherRow& b) { return a.n != b.n ? a.n > b.n : a.name < b.name; });
-		DrawWorld(n, others);
+		DrawWorld(n, others, marks);
 	}
 
 	if (inGame || !g_cfg.hideInMenus) DrawWindow();
@@ -388,7 +504,10 @@ void OnOptions() {
 	changed |= ImGui::Checkbox("Krag pod nogami (moja postac)", &g_cfg.showWorld);
 	changed |= ImGui::Checkbox("Liczba nad postacia", &g_cfg.showLabel);
 	changed |= ImGui::Checkbox("Linia od stop do liczby", &g_cfg.showLine);
-	changed |= ImGui::Checkbox("Stacki innych graczy pod moja postacia", &g_cfg.showOthers);
+	changed |= ImGui::Checkbox("Kregi i liczby nad innymi graczami", &g_cfg.drawOthers);
+	ImGui::SetNextItemWidth(200);
+	changed |= ImGui::SliderFloat("Maks. odleglosc innych [m]", &g_cfg.othersMaxDist, 10.0f, 200.0f, "%.0f");
+	changed |= ImGui::Checkbox("Tabelka pod moja postacia (gracze bez pozycji)", &g_cfg.showOthers);
 	changed |= ImGui::Checkbox("Ukryj poza rozgrywka / na mapie", &g_cfg.hideInMenus);
 	changed |= ImGui::Checkbox("Odwroc os X (gdy krag ucieka w bok)", &g_cfg.flipX);
 
@@ -506,7 +625,7 @@ extern "C" __declspec(dllexport) AddonDefinition_t* GetAddonDef() {
 	g_def.Signature   = 0xBEE5BEE5;
 	g_def.APIVersion  = NEXUS_API_VERSION;
 	g_def.Name        = "Pszczoly - tylko dla wtajemniczonych";
-	g_def.Version     = { 1, 2, 2, 0 };  // musi odpowiadac tagowi release na GitHubie
+	g_def.Version     = { 1, 0, 2, 0 };  // musi odpowiadac tagowi release na GitHubie
 	g_def.Author      = "222ulvhedin222";
 	g_def.Description = "Licznik pszczol: lista graczy ze stackami oraz krag i liczba przy Twojej postaci.";
 	g_def.Load        = AddonLoad;

@@ -65,6 +65,7 @@ enum : uint8_t {
 	CBTS_CHANGEDEAD  = 5,
 	CBTS_DESPAWN     = 8,
 	CBTS_BUFFINITIAL = 18,
+	CBTS_POSITION    = 19,  // src = agent, x/y w dst_agent (float[2]), z w value (float)
 	CBTS_STACKACTIVE = 27,
 	CBTS_STACKRESET  = 28,
 	// Nowy format buffow - ustalony z logow walk (grudzien 2026):

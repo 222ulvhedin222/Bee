@@ -4,7 +4,8 @@ Licznik pszczół (Biting Swarm) – addon Nexus do Guild Wars 2.
 
 ## Co robi
 - **Okno z listą** wszystkich graczy w squadzie, którzy mają pszczoły, posortowane od największej liczby stacków. Przy 0 gracz znika z listy.
-- **Krąg pod nogami i liczba nad głową** przy *Twojej* postaci, z linią od stóp do liczby. Stacki innych graczy pokazują się w tabelce pod Twoją postacią (kręgów pod innymi nie ma – gra podaje tylko Twoją pozycję).
+- **Krąg pod nogami i liczba nad głową przy każdym graczu z pszczołami**, z linią od stóp do liczby. Twoja pozycja pochodzi z gry (MumbleLink), pozycje innych graczy z ArcDPS.
+- Gdy ArcDPS nie poda pozycji gracza, jego stacki pokazują się w tabelce pod Twoją postacią. Linijka „Pozycje z ArcDPS” w oknie mówi, czy pozycje przychodzą.
 - **Kolory:** 1–7 zielony, 8–10 pomarańczowy, 11+ czerwony (progi da się zmienić w opcjach).
 - **Ostatnie zmiany**: log „gracz 3 -> 4” z godziną.
 - **Test progów**: przelicza krąg 0→14 co 0,8 s albo daje podgląd ręczny suwakiem.
@@ -34,7 +35,8 @@ Nexus.h (MIT, Raidcore) w `include/`, Dear ImGui 1.80 w `third_party/imgui`.
 
 ## Wydawanie nowej wersji
 1. Podbij `g_def.Version` w `src/main.cpp`.
-2. Zbuduj DLL i utwórz release z tagiem w formacie `1.2.0.0` (taki sam jak wersja) z plikiem `BeeTracker.dll`.
+2. Wpisz opis do `RELEASE_NOTES.md`.
+3. Utwórz release z tagiem w formacie `1.0.2.0` (taki sam jak wersja). Automat zbuduje `BeeTracker.dll`, dołączy go i wpisze notkę z `RELEASE_NOTES.md`.
 
 ## Test na prawdziwych walkach
 `tests/replay.cpp` odtwarza logi ArcDPS (rozpakowane `.zevtc`) przez logikę liczenia z `src/bee_core.h`

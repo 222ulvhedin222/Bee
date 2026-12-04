@@ -29,6 +29,8 @@ struct Settings {
 	bool  showLabel      = true;
 	bool  showLine       = true;
 	bool  showOthers     = true;    // lista pozostalych graczy przy Twojej postaci
+	bool  drawOthers     = true;    // kregi i liczby nad innymi graczami (gdy ArcDPS podaje pozycje)
+	float othersMaxDist  = 80.0f;   // metry
 	bool  hideInMenus    = true;
 	bool  flipX          = false;
 	char  buffName[64]   = "Biting Swarm";   // dopasowanie po fragmencie nazwy (bez rozrozniania wielkosci liter)
@@ -85,7 +87,14 @@ struct Player {
 	std::vector<Stack> stacks;
 	int                shown      = 0;   // ostatnio zgloszona liczba stackow
 	double             lastChange = 0;
+	bool               hasPos     = false;
+	float              pos[3]     = {};  // pozycja z ArcDPS (jednostki gry, cale)
+	double             posTime    = 0;
 };
+
+// Diagnostyka pozycji (wymaga g_mtx).
+uint64_t g_posEvents   = 0;
+double   g_lastPosTime = 0;
 
 struct LogEntry {
 	char        when[16];
@@ -270,6 +279,17 @@ void OnCombatSquad(void* args) {
 		return;
 	case CBTS_BUFFREMOVEALL:  // zdjecie wszystkich stackow z src (result = ile ich bylo)
 		if (IsTrackedBuff(ev->skillid, d->skillname)) { ++g_eventsMatched; RemoveStack(d->src, ev, now, true); }
+		return;
+	case CBTS_POSITION:       // pozycja agenta: x,y w dst_agent (2x float), z w value (float)
+		if (IsPlayer(d->src)) {
+			Player& p = Touch(d->src);
+			std::memcpy(p.pos, &ev->dst_agent, 8);
+			std::memcpy(p.pos + 2, &ev->value, 4);
+			p.hasPos  = true;
+			p.posTime = now;
+			++g_posEvents;
+			g_lastPosTime = now;
+		}
 		return;
 	case CBTS_NONE:
 		break;
