@@ -26,6 +26,13 @@ w opcjach otwórz **„Buffy widziane na graczach”** po pierwszym pullu i klik
 - Licznik różni się od gry → porównaj na dwóch pullach. ArcDPS nie przekazuje na żywo części zdarzeń buffów,
   więc stacki bez zdarzenia usunięcia wygasają według czasu trwania z chwili nałożenia.
 
+## Diagnostyka i debug
+
+W oknie pluginu:
+- **Zdarzenia ArcDPS** – ile zdarzen przyszlo kanalem squad/local i ile dotyczylo pszczol.
+- **Tryb debug** – zapisuje kazde zdarzenie ArcDPS do `addons/BeeTracker/debug-RRRRMMDD-GGMMSS.csv` (plik rosnie szybko, wlaczaj tylko na jedna walke).
+- **Eksportuj diagnostyke** – zapisuje `addons/BeeTracker/diagnostyka.txt` (ustawienia, statystyki, gracze, ostatnie zdarzenia pszczol) i kopiuje tekst do schowka.
+
 ## Budowanie
 ```
 cmake -S . -B build -A x64

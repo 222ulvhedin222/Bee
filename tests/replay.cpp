@@ -30,7 +30,7 @@ struct Result {
 	double avgPosInterval = 0;
 };
 
-Result Replay(const std::string& path, uint32_t buff) {
+Result Replay(const std::string& path, uint32_t buff, bool bothChannels, const std::string& debugPath) {
 	Result r;
 	std::ifstream f(path, std::ios::binary);
 	std::vector<char> data((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
@@ -71,6 +71,10 @@ Result Replay(const std::string& path, uint32_t buff) {
 		g_maxPerBuff.clear();
 		g_log.clear();
 		g_posEvents = 0;
+		g_seenHashes.clear();
+		g_seenOrder.clear();
+		for (auto& st : g_stats) st = ChannelStats{};
+		if (!debugPath.empty()) StartDebug(debugPath);
 	}
 	std::unordered_map<uint64_t, std::vector<uint64_t>> posTimes;   // gracz -> czasy pozycji
 	std::set<uint64_t> hadBees;
@@ -126,6 +130,7 @@ Result Replay(const std::string& path, uint32_t buff) {
 		}
 
 		OnCombatSquad(&d);
+		if (bothChannels) OnCombatLocal(&d);   // to samo zdarzenie drugim kanalem - nie moze liczyc sie podwojnie
 
 		if (touched) {
 			std::lock_guard<std::mutex> lock(g_mtx);
@@ -142,6 +147,17 @@ Result Replay(const std::string& path, uint32_t buff) {
 			}
 		}
 	}
+	if (!debugPath.empty()) {
+		std::lock_guard<std::mutex> lock(g_mtx);
+		uint64_t rows = g_debugRows;
+		StopDebug();
+		uint64_t want = (uint64_t)r.events * (bothChannels ? 2 : 1);
+		std::printf("   debug: %llu wierszy (oczekiwano %llu)\n", (unsigned long long)rows, (unsigned long long)want);
+		if (rows != want) ++r.mismatches;
+		std::string diag = BuildDiagnostics("test");
+		if (diag.find("Kanal squad") == std::string::npos) ++r.mismatches;
+	}
+
 	// Pozycje: kazdy gracz z pszczolami musi miec pozycje, i to w miare czesto.
 	{
 		std::lock_guard<std::mutex> lock(g_mtx);
@@ -172,12 +188,12 @@ int main(int argc, char** argv) {
 	uint32_t buff = (uint32_t)std::strtoul(argv[1], nullptr, 10);
 	int failed = 0;
 
-	// Dwa tryby: po ID buffa i po nazwie (ID = 0).
-	for (int mode = 0; mode < 2; ++mode) {
-		g_cfg.buffId = mode == 0 ? (int)buff : 0;
-		std::printf("== tryb: %s\n", mode == 0 ? "po ID" : "po nazwie");
+	// Tryby: po ID buffa, po nazwie (ID = 0), oba kanaly naraz (duplikaty) z zapisem debug.
+	for (int mode = 0; mode < 3; ++mode) {
+		g_cfg.buffId = mode == 1 ? 0 : (int)buff;
+		std::printf("== tryb: %s\n", mode == 0 ? "po ID" : mode == 1 ? "po nazwie" : "oba kanaly + debug");
 		for (int i = 2; i < argc; ++i) {
-			Result r = Replay(argv[i], buff);
+			Result r = Replay(argv[i], buff, mode == 2, mode == 2 ? std::string(argv[i]) + ".debug.csv" : std::string());
 			std::printf("%s: zdarzen %d, sprawdzen %d, bledow %d, max stackow %d, 'zdjecie wszystkich' zgodne %d/%d\n",
 			            argv[i], r.events, r.checks, r.mismatches, r.maxStacks,
 			            r.removeAllChecks - r.removeAllMismatches, r.removeAllChecks);

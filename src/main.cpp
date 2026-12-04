@@ -31,6 +31,7 @@ namespace {
 constexpr const char* ADDON_NAME   = "BeeTracker";
 constexpr const char* KB_TOGGLE    = "KB_BEETRACKER_TOGGLE";
 constexpr const char* QA_MENU      = "QAS_BEETRACKER";
+constexpr const char* VERSION_STR  = "1.0.3";
 constexpr const char* WINDOW_TITLE = "Pszczoly - juz nie puchne :)##BeeTracker";  // ID po ## bez zmian - okno zachowuje pozycje
 
 AddonAPI_t*       g_api    = nullptr;
@@ -341,6 +342,28 @@ const char* Quip(int selfN, bool anyone) {
 	return nullptr;
 }
 
+std::string g_exportMsg;
+
+void ExportDiagnostics() {
+	std::string text;
+	{
+		std::lock_guard<std::mutex> lock(g_mtx);
+		if (g_debugFile) std::fflush(g_debugFile);
+		text = BuildDiagnostics(VERSION_STR);
+	}
+	std::string dir = g_api->Paths_GetAddonDirectory(ADDON_NAME);
+	CreateDirectoryA(dir.c_str(), nullptr);
+	std::string path = dir + "\\diagnostyka.txt";
+	if (FILE* f = std::fopen(path.c_str(), "w")) {
+		std::fwrite(text.data(), 1, text.size(), f);
+		std::fclose(f);
+		ImGui::SetClipboardText(text.c_str());
+		g_exportMsg = "Zapisano " + path + " i skopiowano do schowka.";
+	} else {
+		g_exportMsg = "Nie mozna zapisac " + path;
+	}
+}
+
 void DrawWindow() {
 	if (!g_cfg.showWindow) return;
 	ImGui::SetNextWindowSize(ImVec2(320, 360), ImGuiCond_FirstUseEver);
@@ -393,6 +416,40 @@ void DrawWindow() {
 				else                         ImGui::TextColored(ImVec4(1, 0.6f, 0.2f, 1), "| kalibracja %.0fm - zle!", g_calib.mismatch);
 			}
 		}
+	}
+
+	// Zdarzenia z ArcDPS, tryb debug i eksport.
+	{
+		uint64_t sq, lo, bees, rowsDbg;
+		bool dbg;
+		std::string dbgPath;
+		{
+			std::lock_guard<std::mutex> lock(g_mtx);
+			sq = g_stats[CH_SQUAD].total; lo = g_stats[CH_LOCAL].total;
+			bees = g_stats[CH_SQUAD].bees + g_stats[CH_LOCAL].bees;
+			dbg = g_debugFile != nullptr; rowsDbg = g_debugRows; dbgPath = g_debugPath;
+		}
+		ImGui::TextDisabled("Zdarzenia ArcDPS: squad %llu | local %llu | pszczoly %llu",
+		                    (unsigned long long)sq, (unsigned long long)lo, (unsigned long long)bees);
+		if (ImGui::Checkbox("Tryb debug (zapis wszystkich zdarzen)", &dbg)) {
+			std::lock_guard<std::mutex> lock(g_mtx);
+			if (dbg) {
+				char name[64];
+				std::time_t t = std::time(nullptr);
+				std::tm tmv{};
+				localtime_s(&tmv, &t);
+				std::strftime(name, sizeof(name), "\\debug-%Y%m%d-%H%M%S.csv", &tmv);
+				std::string dir = g_api->Paths_GetAddonDirectory(ADDON_NAME);
+				CreateDirectoryA(dir.c_str(), nullptr);
+				if (!StartDebug(dir + name)) g_exportMsg = "Nie mozna utworzyc pliku debug.";
+			} else {
+				StopDebug();
+			}
+		}
+		if (dbg) ImGui::TextColored(ImVec4(1, 0.6f, 0.2f, 1), "DEBUG: %llu wierszy", (unsigned long long)rowsDbg);
+		else if (!dbgPath.empty()) ImGui::TextDisabled("Ostatni debug: %s", dbgPath.c_str());
+		if (ImGui::Button("Eksportuj diagnostyke")) ExportDiagnostics();
+		if (!g_exportMsg.empty()) ImGui::TextDisabled("%s", g_exportMsg.c_str());
 	}
 
 	if (rows.empty()) {
@@ -594,6 +651,7 @@ void AddonLoad(AddonAPI_t* api) {
 	LoadSettings();
 
 	api->Events_Subscribe(EV_ARCDPS_COMBATEVENT_SQUAD_RAW, OnCombatSquad);
+	api->Events_Subscribe(EV_ARCDPS_COMBATEVENT_LOCAL_RAW, OnCombatLocal);
 	api->GUI_Register(RT_Render, OnRender);
 	api->GUI_Register(RT_OptionsRender, OnOptions);
 	api->InputBinds_RegisterWithString(KB_TOGGLE, OnToggle, "ALT+SHIFT+B");
@@ -611,6 +669,8 @@ void AddonUnload() {
 	g_api->GUI_Deregister(OnOptions);
 	g_api->GUI_Deregister(OnRender);
 	g_api->Events_Unsubscribe(EV_ARCDPS_COMBATEVENT_SQUAD_RAW, OnCombatSquad);
+	g_api->Events_Unsubscribe(EV_ARCDPS_COMBATEVENT_LOCAL_RAW, OnCombatLocal);
+	{ std::lock_guard<std::mutex> lock(g_mtx); StopDebug(); }
 	SaveSettings();
 	g_api    = nullptr;
 	g_nexus  = nullptr;
@@ -625,7 +685,7 @@ extern "C" __declspec(dllexport) AddonDefinition_t* GetAddonDef() {
 	g_def.Signature   = 0xBEE5BEE5;
 	g_def.APIVersion  = NEXUS_API_VERSION;
 	g_def.Name        = "Pszczoly - tylko dla wtajemniczonych";
-	g_def.Version     = { 1, 0, 2, 0 };  // musi odpowiadac tagowi release na GitHubie
+	g_def.Version     = { 1, 0, 3, 0 };  // musi odpowiadac tagowi release na GitHubie
 	g_def.Author      = "222ulvhedin222";
 	g_def.Description = "Licznik pszczol: lista graczy ze stackami oraz krag i liczba przy Twojej postaci.";
 	g_def.Load        = AddonLoad;
