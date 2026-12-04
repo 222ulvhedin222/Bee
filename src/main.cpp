@@ -30,7 +30,7 @@ namespace {
 constexpr const char* ADDON_NAME   = "BeeTracker";
 constexpr const char* KB_TOGGLE    = "KB_BEETRACKER_TOGGLE";
 constexpr const char* QA_MENU      = "QAS_BEETRACKER";
-constexpr const char* WINDOW_TITLE = "Pszczoly##BeeTracker";
+constexpr const char* WINDOW_TITLE = "Pszczoly - juz nie puchne :)##BeeTracker";  // ID po ## bez zmian - okno zachowuje pozycje
 
 AddonAPI_t*       g_api    = nullptr;
 NexusLinkData_t*  g_nexus  = nullptr;
@@ -482,6 +482,21 @@ void DrawThresholdTest() {
 		g_cfg.greenMax, g_cfg.greenMax + 1, g_cfg.orangeMax, g_cfg.orangeMax + 1);
 }
 
+// Zabawne teksty - zmieniaja sie co 20 sekund.
+const char* Quip(int selfN, bool anyone) {
+	static const char* calm[]   = { "Cisza przed rojem.", "Ul pusty, mozna oddychac.", "Zadnych pszczol. Na razie..." };
+	static const char* others[] = { "Ktos tu brzeczy. Na szczescie nie Ty.", "Pszczoly wybraly kogos innego." };
+	static const char* warm[]   = { "Bzzz... robi sie goraco.", "Lekko spuchniety, ale dzielny." };
+	static const char* hot[]    = { "UCIEKAJ DO WODY!", "Juz puchniesz!" };
+	int tick = (int)(Now() / 20.0);
+	auto pick = [tick](const char* const* arr, int n) { return arr[tick % n]; };
+	if (selfN > g_cfg.orangeMax) return pick(hot, 2);
+	if (selfN > g_cfg.greenMax)  return pick(warm, 2);
+	if (anyone && selfN == 0)    return pick(others, 2);
+	if (!anyone)                 return pick(calm, 3);
+	return nullptr;
+}
+
 void DrawWindow() {
 	if (!g_cfg.showWindow) return;
 	ImGui::SetNextWindowSize(ImVec2(320, 360), ImGuiCond_FirstUseEver);
@@ -505,8 +520,15 @@ void DrawWindow() {
 	}
 	std::sort(rows.begin(), rows.end(), [](const Row& a, const Row& b) { return a.n != b.n ? a.n > b.n : a.name < b.name; });
 
+	int selfN = 0;
+	for (const Row& r : rows) if (r.self) selfN = r.n;
+	if (g_testManual >= 0 || g_testRunning) selfN = SelfStacks();
+	if (const char* q = Quip(selfN, !rows.empty())) {
+		if (selfN > g_cfg.greenMax) ImGui::TextColored(StackColorV(selfN), "%s", q);
+		else                        ImGui::TextDisabled("%s", q);
+	}
+
 	if (rows.empty()) {
-		ImGui::TextDisabled("Nikt nie ma pszczol.");
 	} else if (ImGui::BeginTable("players", 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp)) {
 		ImGui::TableSetupColumn("Gracz", ImGuiTableColumnFlags_WidthStretch);
 		ImGui::TableSetupColumn("Stacki", ImGuiTableColumnFlags_WidthFixed, 50);
@@ -706,7 +728,7 @@ extern "C" __declspec(dllexport) AddonDefinition_t* GetAddonDef() {
 	g_def.Signature   = 0xBEE5BEE5;
 	g_def.APIVersion  = NEXUS_API_VERSION;
 	g_def.Name        = "Pszczoly - tylko dla wtajemniczonych";
-	g_def.Version     = { 1, 2, 0, 0 };  // musi odpowiadac tagowi release na GitHubie
+	g_def.Version     = { 1, 2, 1, 0 };  // musi odpowiadac tagowi release na GitHubie
 	g_def.Author      = "222ulvhedin222";
 	g_def.Description = "Licznik pszczol: lista graczy ze stackami oraz krag i liczba przy Twojej postaci.";
 	g_def.Load        = AddonLoad;
