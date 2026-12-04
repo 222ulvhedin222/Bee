@@ -223,38 +223,37 @@ uint32_t StackIdOf(const cbtevent* ev) {
 }
 
 // Wymaga g_mtx.
-void ApplyStack(const ag* target, const cbtevent* ev, double now) {
-	if (!IsPlayer(target)) return;
-	Player& p = Touch(target);
-	double  expires = (ev->value > 0) ? now + ev->value / 1000.0 : INF;
-	uint32_t sid = StackIdOf(ev);
-	if (sid != 0) {
-		for (Stack& s : p.stacks) {
-			if (s.id == sid) { s.expires = expires; Recount(p, now); return; }  // odswiezenie / przedluzenie
-		}
+Player* BuffPlayer(uint64_t id, const ag* target) {
+	if (!id) return nullptr;
+	if (IsPlayer(target) && target->id == id) return &Touch(target);
+	auto it = g_players.find(static_cast<uintptr_t>(id));
+	return it != g_players.end() ? &it->second : nullptr;
+}
+
+double StackExpiry(uint32_t duration, double now) {
+	if (!duration || duration >= static_cast<uint32_t>(std::numeric_limits<int32_t>::max())) return INF;
+	return now + duration / 1000.0;
+}
+
+void ApplyStack(Player& p, uint32_t id, uint32_t duration, double now, bool refreshOnly = false) {
+	const double expires = StackExpiry(duration, now);
+	auto found = p.stacks.end();
+	if (id) {
+		found = std::find_if(p.stacks.begin(), p.stacks.end(), [id](const Stack& s) { return s.id == id; });
 	}
-	p.stacks.push_back({ sid, expires });
+	if (found != p.stacks.end()) found->expires = expires;
+	else if (!refreshOnly) p.stacks.push_back({ id, expires });
 	Recount(p, now);
 }
 
-// Wymaga g_mtx.
-void RemoveStack(const ag* target, const cbtevent* ev, double now) {
-	if (!target) return;
-	auto it = g_players.find(target->id);
-	if (it == g_players.end()) return;
-	Player& p = it->second;
-	if (ev->is_buffremove == CBTB_ALL) {
-		p.stacks.clear();
-	} else {
-		uint32_t sid = StackIdOf(ev);
-		auto found = p.stacks.end();
-		if (sid != 0) {
-			found = std::find_if(p.stacks.begin(), p.stacks.end(), [sid](const Stack& s) { return s.id == sid; });
-		}
-		if (found == p.stacks.end() && !p.stacks.empty()) {
-			found = std::min_element(p.stacks.begin(), p.stacks.end(),
+void RemoveStack(Player& p, uint32_t id, bool all, double now) {
+	if (all) p.stacks.clear();
+	else {
+		// Usuniecie nieznanego ID nie moze skasowac innego stacka.
+		const auto found = id
+			? std::find_if(p.stacks.begin(), p.stacks.end(), [id](const Stack& s) { return s.id == id; })
+			: std::min_element(p.stacks.begin(), p.stacks.end(),
 				[](const Stack& a, const Stack& b) { return a.expires < b.expires; });
-		}
 		if (found != p.stacks.end()) p.stacks.erase(found);
 	}
 	Recount(p, now);
@@ -284,26 +283,41 @@ void OnCombatSquad(void* args) {
 	}
 
 	const cbtevent* ev = d->ev;
-
-	if (ev->is_statechange == CBTS_BUFFINITIAL) {
-		if (IsTrackedBuff(ev->skillid, d->skillname)) { ++g_eventsMatched; ApplyStack(d->dst, ev, now); }
-		return;
-	}
-	if (ev->is_statechange || ev->is_activation) return;
-
-	if (ev->is_buffremove) {
-		if (IsTrackedBuff(ev->skillid, d->skillname)) { ++g_eventsMatched; RemoveStack(d->src, ev, now); }
-		return;
+	auto kind = ev->is_statechange;
+	if (kind == CBTS_NONE) {
+		if (ev->is_activation) return;
+		if (ev->is_buffremove)
+			kind = ev->is_buffremove == CBTB_ALL ? CBTS_BUFFREMOVE_ALL : CBTS_BUFFREMOVE_SINGLE;
+		else if (ev->buff && ev->value != 0 && ev->buff_dmg == 0)
+			kind = CBTS_BUFFAPPLY;
 	}
 
-	if (ev->buff && ev->value != 0 && ev->buff_dmg == 0) {
-		// Zapamietaj buffy nakladane na graczy - do wyboru w opcjach.
-		if (IsPlayer(d->dst) && g_seenBuffs.size() < 400) {
-			SeenBuff& sb = g_seenBuffs[ev->skillid];
-			if (sb.name.empty() && d->skillname) sb.name = d->skillname;
-			++sb.applies;
-		}
-		if (IsTrackedBuff(ev->skillid, d->skillname)) { ++g_eventsMatched; ApplyStack(d->dst, ev, now); }
+	const bool applied = kind == CBTS_BUFFINITIAL || kind == CBTS_BUFFAPPLY;
+	const bool refresh = kind == CBTS_BUFFCHANGE;
+	const bool removed = kind == CBTS_BUFFREMOVE_SINGLE || kind == CBTS_BUFFREMOVE_ALL;
+	if (!applied && !refresh && !removed) return;
+
+	const bool tracked = IsTrackedBuff(ev->skillid, d->skillname);
+	if (!tracked && !applied) return;
+	// ArcDPS wskazuje odbiorce w dst podczas nakladania i w src podczas zdejmowania.
+	Player* target = removed
+		? BuffPlayer(ev->src_agent, d->src)
+		: BuffPlayer(ev->dst_agent, d->dst);
+	if (applied && target && g_seenBuffs.size() < 400) {
+		SeenBuff& sb = g_seenBuffs[ev->skillid];
+		if (sb.name.empty() && d->skillname) sb.name = d->skillname;
+		++sb.applies;
+	}
+	if (!tracked || !target) return;
+	++g_eventsMatched;
+	const auto id = StackIdOf(ev);
+	if (removed) RemoveStack(*target, id, kind == CBTS_BUFFREMOVE_ALL, now);
+	else if (refresh) {
+		if (!id) return;
+		if (ev->overstack_value) ApplyStack(*target, id, ev->overstack_value, now, true);
+		else RemoveStack(*target, id, false, now);
+	} else {
+		ApplyStack(*target, id, static_cast<uint32_t>(std::max(0, ev->value)), now);
 	}
 }
 
@@ -728,7 +742,7 @@ extern "C" __declspec(dllexport) AddonDefinition_t* GetAddonDef() {
 	g_def.Signature   = 0xBEE5BEE5;
 	g_def.APIVersion  = NEXUS_API_VERSION;
 	g_def.Name        = "Pszczoly - tylko dla wtajemniczonych";
-	g_def.Version     = { 1, 2, 1, 0 };  // musi odpowiadac tagowi release na GitHubie
+	g_def.Version     = { 1, 2, 2, 0 };  // musi odpowiadac tagowi release na GitHubie
 	g_def.Author      = "222ulvhedin222";
 	g_def.Description = "Licznik pszczol: lista graczy ze stackami oraz krag i liczba przy Twojej postaci.";
 	g_def.Load        = AddonLoad;
