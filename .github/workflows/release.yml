@@ -1,0 +1,31 @@
+name: Release
+
+# Wypchniecie tagu w formacie 1.2.0.0 buduje DLL i tworzy release,
+# z ktorego Nexus pobiera aktualizacje.
+on:
+  push:
+    tags:
+      - '*.*.*.*'
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build
+        run: |
+          cmake -S . -B build -A x64
+          cmake --build build --config Release
+
+      - name: Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          gh release create "$GITHUB_REF_NAME" build/Release/BeeTracker.dll \
+            --title "Pszczoly $GITHUB_REF_NAME" \
+            --notes "Pszczoly - tylko dla wtajemniczonych, wersja $GITHUB_REF_NAME. Wrzuc BeeTracker.dll do Guild Wars 2/addons/."
