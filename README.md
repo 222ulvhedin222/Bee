@@ -35,3 +35,12 @@ Nexus.h (MIT, Raidcore) w `include/`, Dear ImGui 1.80 w `third_party/imgui`.
 ## Wydawanie nowej wersji
 1. Podbij `g_def.Version` w `src/main.cpp`.
 2. Zbuduj DLL i utwórz release z tagiem w formacie `1.2.0.0` (taki sam jak wersja) z plikiem `BeeTracker.dll`.
+
+## Test na prawdziwych walkach
+`tests/replay.cpp` odtwarza logi ArcDPS (rozpakowane `.zevtc`) przez logikę liczenia z `src/bee_core.h`
+i po każdym zdarzeniu porównuje liczbę stacków z tym, co było w grze.
+```
+cmake -S tests -B build-tests && cmake --build build-tests
+./build-tests/replay 79526 walka1.evtc walka2.evtc
+```
+Logów nie trzymamy w repo – zawierają nazwy graczy.

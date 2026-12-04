@@ -67,4 +67,8 @@ enum : uint8_t {
 	CBTS_BUFFINITIAL = 18,
 	CBTS_STACKACTIVE = 27,
 	CBTS_STACKRESET  = 28,
+	// Nowy format buffow - ustalony z logow walk (grudzien 2026):
+	CBTS_BUFFAPPLY     = 69,  // dst dostaje stack, pad61-64 = ID stacka, value = czas trwania
+	CBTS_BUFFREMOVE    = 71,  // src traci jeden stack, pad61-64 = ID stacka
+	CBTS_BUFFREMOVEALL = 72,  // src traci wszystkie stacki, result = ile ich bylo
 };
